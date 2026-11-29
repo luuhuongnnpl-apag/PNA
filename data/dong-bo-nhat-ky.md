@@ -1,5 +1,7 @@
 # Nhật ký đồng bộ Firebase (tự động)
 
+- 2026-11-29 01:12 UTC — Nhập 20261129T011100-drl-2024-2025_1.enc: Kết quả rèn luyện HK I 2024-2025 (Học viện, TB 262) — 2024-2025_1: ghi 295 SV (2405LHOA 68, 2405LHOB 70, 2405LHOC 66, 2405TTRA 47, 2405TTRB 44) · bỏ lớp không có: 2205LHOA 82, 2205LHOB 71, 2205TTRA 87 · SV không có hồ sơ: 22 · giữ nguyên kết quả đã có: 0.
+- 2026-11-29 01:12 UTC — Nhập 20261129T011100-drl-2025-2026_1.enc: Kết quả rèn luyện HK I 2025-2026 (Học viện, TB 216) — 2025-2026_1: ghi 852 SV (2305LHOA 63, 2305LHOB 60, 2305TTRA 48, 2305TTRB 41, 2405LHOA 68, 2405LHOB 70, 2405LHOC 66, 2405TTRA 47, 2405TTRB 44, 2505LHOA 69, 2505LHOB 69, 2505LHOC 66, 2505LHOD 66, 2505TTRA 75) · bỏ lớp không có: 2205LHOA 82, 2205LHOB 70, 2205TTRA 87 · SV không có hồ sơ: 15 · giữ nguyên kết quả đã có: 0.
 - 2026-11-28 15:44 UTC — Đã đăng firestore.rules mới.
 - 2026-11-28 15:00 UTC — Đã đăng firestore.rules mới.
 - 2026-11-28 15:00 UTC — Nhập 20261128T150005-ck.enc: Chuyển toàn bộ tài liệu, thư mục sang Công khai — Chuyển Công khai: 0 tài liệu/thư mục ‖ Đếm: pna_accounts 119, pna_sv 119, pna_hoso 868, pna_lop 18, pna_ctdt 4 ‖ Authentication: 121 người dùng, 119 tài khoản tên đăng nhập; nhà cung cấp: password, google.com.
