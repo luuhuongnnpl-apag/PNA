@@ -93,7 +93,7 @@ async function importOps(data) {
   return `${w.length} thao tác ghi`;
 }
 /* Kết quả rèn luyện Học viện: {loai:"pna-drl", ky:"2024-2025_1", nguon, ds:[{mssv, diem, xepLoai, ghiChu}]}
-   Chỉ ghi vào hồ sơ đã có, thuộc lớp đang tồn tại; bỏ qua lớp/sinh viên không có; không đè kết quả kỳ đó đã có. */
+   Chỉ ghi vào hồ sơ đã có, thuộc lớp đang tồn tại; bỏ qua lớp/sinh viên không có; không đè kết quả kỳ đó đã có (trừ ghiDeHocVien: thay bản do Học viện công bố trước). */
 async function importDrl(data) {
   if (!/^\d{4}-\d{4}_[12]$/.test(data.ky || "")) throw new Error("Học kỳ không hợp lệ: " + data.ky);
   const lops = new Set(), hs = {}, w = [], at = now();
@@ -105,7 +105,7 @@ async function importDrl(data) {
     if (!lops.has(lop)) { boLop[lop] = (boLop[lop] || 0) + 1; continue; }
     if (!o) { khongCo++; continue; }
     const cu = (o.drl || {})[data.ky];
-    if (cu && (cu.diem != null || cu.xepLoai)) { daCo++; continue; }
+    if (cu && (cu.diem != null || cu.xepLoai) && !(data.ghiDeHocVien && /^Học viện/.test(cu.nguon || ""))) { daCo++; continue; }   // ghiDeHocVien: thay bản Học viện cũ (dự thảo → chính thức)
     w.push([db.doc("pna_hoso/" + r.mssv), { drl: { [data.ky]: { diem: r.diem ?? null, xepLoai: r.xepLoai || "", ghiChu: r.ghiChu || "", nguon: data.nguon || "Học viện" } }, nguon: [...new Set([...(o.nguon || []), data.nguon || "Học viện"])], updated: at, by: "dong-bo:drl" }, true]);
     ghi[lop] = (ghi[lop] || 0) + 1;
   }
