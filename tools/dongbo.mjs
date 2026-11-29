@@ -4,6 +4,7 @@
    3. Giải mã, nhập từng gói data/inbox/*.enc vào Firestore; nhập xong xóa gói, ghi nhật ký (không ghi dữ liệu cá nhân).
    Gói: {v:1, alg:"RSA-OAEP-256+A256GCM", k, iv, tag, d} (base64). Nội dung sau giải mã là JSON:
      - {loai:"pna-hoso-sv", lops:[…], sinhVien:[…], nguon:[…]}  → hồ sơ sinh viên (gộp, không trùng)
+     - {loai:"pna-drl", ky, nguon, ds:[{mssv, diem, xepLoai, ghiChu}]}  → kết quả rèn luyện vào hồ sơ đã có
      - {loai:"pna-firestore", ops:[{op:"set"|"merge"|"delete", path:"bộ/sưu/tập/id", data:{…}}]}  → ghi tùy ý
    Chạy thử cục bộ: FAKE_DB=/đường/dẫn/fake-admin.mjs FIREBASE_SERVICE_ACCOUNT="$(cat sa.json)" node tools/dongbo.mjs */
 import fs from "node:fs";
@@ -91,6 +92,27 @@ async function importOps(data) {
   await commitAll(w);
   return `${w.length} thao tác ghi`;
 }
+/* Kết quả rèn luyện Học viện: {loai:"pna-drl", ky:"2024-2025_1", nguon, ds:[{mssv, diem, xepLoai, ghiChu}]}
+   Chỉ ghi vào hồ sơ đã có, thuộc lớp đang tồn tại; bỏ qua lớp/sinh viên không có; không đè kết quả kỳ đó đã có. */
+async function importDrl(data) {
+  if (!/^\d{4}-\d{4}_[12]$/.test(data.ky || "")) throw new Error("Học kỳ không hợp lệ: " + data.ky);
+  const lops = new Set(), hs = {}, w = [], at = now();
+  (await db.collection("pna_lop").get()).forEach(d => lops.add(d.id));
+  (await db.collection("pna_hoso").get()).forEach(d => hs[d.id] = d.data());
+  const boLop = {}, ghi = {}; let khongCo = 0, daCo = 0;
+  for (const r of data.ds || []) {
+    const o = hs[r.mssv], lop = o ? o.lop : String(r.mssv).slice(0, 8);
+    if (!lops.has(lop)) { boLop[lop] = (boLop[lop] || 0) + 1; continue; }
+    if (!o) { khongCo++; continue; }
+    const cu = (o.drl || {})[data.ky];
+    if (cu && (cu.diem != null || cu.xepLoai)) { daCo++; continue; }
+    w.push([db.doc("pna_hoso/" + r.mssv), { drl: { [data.ky]: { diem: r.diem ?? null, xepLoai: r.xepLoai || "", ghiChu: r.ghiChu || "", nguon: data.nguon || "Học viện" } }, nguon: [...new Set([...(o.nguon || []), data.nguon || "Học viện"])], updated: at, by: "dong-bo:drl" }, true]);
+    ghi[lop] = (ghi[lop] || 0) + 1;
+  }
+  await commitAll(w);
+  const fm = o => Object.entries(o).sort().map(([k, n]) => `${k} ${n}`).join(", ") || "không";
+  return `${data.ky}: ghi ${w.length} SV (${fm(ghi)}) · bỏ lớp không có: ${fm(boLop)} · SV không có hồ sơ: ${khongCo} · giữ nguyên kết quả đã có: ${daCo}`;
+}
 /* Chẩn đoán (không ghi dữ liệu cá nhân vào nhật ký) */
 async function chanDoan(data) {
   const out = [];
@@ -137,7 +159,7 @@ for (const f of files) {
   try {
     const data = open(JSON.parse(fs.readFileSync(path.join(inbox, f), "utf8")));
     const by = "dong-bo:" + (data.nguoiGui || "claude");
-    const kq = data.loai === "pna-hoso-sv" ? await importHoso(data, by) : data.loai === "pna-firestore" ? await importOps(data) : data.loai === "pna-chan-doan" ? await chanDoan(data) : (() => { throw new Error("Loại gói không hỗ trợ: " + data.loai); })();
+    const kq = data.loai === "pna-hoso-sv" ? await importHoso(data, by) : data.loai === "pna-firestore" ? await importOps(data) : data.loai === "pna-drl" ? await importDrl(data) : data.loai === "pna-chan-doan" ? await chanDoan(data) : (() => { throw new Error("Loại gói không hỗ trợ: " + data.loai); })();
     await db.doc("pna_sync/" + f.replace(/[^\w.-]/g, "_")).set({ tep: f, loai: data.loai, moTa: data.moTa || "", ketQua: kq, at: now() });
     fs.unlinkSync(path.join(inbox, f));
     note(`Nhập ${f}: ${data.moTa ? data.moTa + " — " : ""}${kq}.`);
