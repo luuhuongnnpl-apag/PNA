@@ -2080,10 +2080,7 @@ async function adminLogin() {
   saveTok(cred && cred.accessToken || null);
 }
 function gisToken(prompt) {
-  return new Promise((res0, rej0) => {
-    // Trình duyệt chặn cửa sổ Google (hay gặp trên điện thoại) thì không có phản hồi: tự hủy sau 25 giây để trang không bị treo
-    const to = setTimeout(() => rej0(new Error("Hết thời gian chờ cấp quyền Google Drive")), 25000);
-    const res = r => { clearTimeout(to); res0(r); }, rej = e => { clearTimeout(to); rej0(e); };
+  return new Promise((res, rej) => {
     if (!(window.google && google.accounts && google.accounts.oauth2) || !CFG.CLIENT_ID) return rej(new Error("gis"));
     // Quản trị: luôn dùng tài khoản Google sở hữu thư mục PNA; thủ thư: email Google của chính họ
     const hint = isAdmin ? (CFG.DRIVE_OWNER || ADMINS[0] || "") : (user && user.email && !user.email.endsWith("@" + ACCT_DOMAIN) ? user.email : "") || (acct && acct.googleEmail) || "";
@@ -2294,21 +2291,7 @@ async function publicList(id) {
   return out;
 }
 const META = ["thumbUrl", "thumbFileId", "thumbTry", "issuer", "number", "issued", "effective", "status", "note", "star", "added", "access", "coverUrl", "coverFileId", "tinAt", "isNote", "noteContent", "noteTabs", "notePage", "attachedNotes", "linkedDocId", "linkedDocName", "fmime"];
-const TREE_KEEP = ["order", "imageUrl", "imageFileId", "access", "desc", "pnaName", "pnaParent"];
-/* Tên, vị trí đặt trên PNA khi Drive không cho đổi (pnaName, pnaParent) được giữ qua mỗi lần đọc Drive; tính lại cấp, bộ sưu tập theo vị trí mới */
-function keepTree(newTree, saved, newItems) {
-  for (const [id, n] of Object.entries(newTree)) { const s = saved[id]; if (s) for (const k of TREE_KEEP) if (s[k] !== undefined) n[k] = s[k]; }
-  const under = (a, b) => { for (let x = newTree[b], g = 0; x && g < 60; x = newTree[x.parent], g++) if (x.id === a) return true; return false; };
-  for (const n of Object.values(newTree)) {
-    if (n.pnaName && n.depth >= 2) n.name = n.pnaName;
-    if (n.pnaParent) { if (n.pnaParent !== n.parent && newTree[n.pnaParent] && !under(n.id, n.pnaParent)) n.parent = n.pnaParent; }
-  }
-  fixTree(newTree, newItems);
-}
-function fixTree(t, its) {
-  for (const n of Object.values(t)) { if (!(n.depth >= 2)) continue; let p = t[n.parent], d = 2, g = 0; while (p && p.depth >= 2 && g++ < 60) { p = t[p.parent]; d++; } if (p) { n.depth = d; n.cat = p.cat; } }
-  if (its) for (const it of Object.values(its)) if (t[it.parent]) it.cat = t[it.parent].cat;
-}
+const TREE_KEEP = ["order", "imageUrl", "imageFileId", "access", "desc"];
 async function loadLive() {
   if (!settings || !CFG.DRIVE_KEY || !canUp()) return false;
   try {
@@ -2323,7 +2306,7 @@ async function loadLive() {
     const gcRoot = catRootId("bst-ghi-chu");
     if (gcRoot && !newTree[gcRoot]) newTree[gcRoot] = tree[gcRoot] || { id: gcRoot, name: (CAT["bst-ghi-chu"] && CAT["bst-ghi-chu"].name) || "Ghi chú", parent: (settings && settings.rootId) || "root", cat: "bst-ghi-chu", depth: 1 };
     const meta = items; // dữ liệu ghi chú và thứ tự đã tải từ Firestore
-    keepTree(newTree, tree, null);
+    for (const [id, n] of Object.entries(newTree)) if (tree[id]) { for (const k of TREE_KEEP) if (tree[id][k] !== undefined) n[k] = tree[id][k]; }
     for (const [id, it] of Object.entries(newItems)) if (meta[id]) { for (const k of [...META, "order"]) if (meta[id][k] !== undefined) it[k] = meta[id][k]; if (meta[id].name) it.name = meta[id].name; }
     for (const [id, m] of Object.entries(meta)) if ((m.mime === "link" || m.isNote) && (newTree[m.parent] || m.cat === "bst-ghi-chu")) newItems[id] = m; // tài liệu dạng link & văn bản ghi chú
     if (isAdmin) for (const [id, n] of Object.entries(tree)) if (n.cat === "cho" && !newTree[id]) newTree[id] = n; // giữ Chờ phân loại khi đọc công khai
@@ -2344,8 +2327,7 @@ async function scanDrive(silent) {
     (await getDocs(collection(db, "pna_tree"))).forEach(d => oldTree[d.id] = d.data());
     (await getDocs(collection(db, "pna_items"))).forEach(d => oldItems[d.id] = d.data());
     const ops = [];
-    keepTree(newTree, oldTree, newItems);
-    for (const [id, v] of Object.entries(newTree)) { const saved = oldTree[id] || {}; if (JSON.stringify(saved) !== JSON.stringify(v)) ops.push({ type: "set", ref: doc(db, "pna_tree", id), data: v }); }
+    for (const [id, v] of Object.entries(newTree)) { const saved = oldTree[id] || {}; for (const k of TREE_KEEP) if (saved[k] !== undefined) v[k] = saved[k]; if (JSON.stringify(saved) !== JSON.stringify(v)) ops.push({ type: "set", ref: doc(db, "pna_tree", id), data: v }); }
     for (const id of Object.keys(oldTree)) if (!newTree[id]) ops.push({ type: "del", ref: doc(db, "pna_tree", id) });
     for (const [id, v] of Object.entries(newItems)) { const o = oldItems[id] || {}; if (o.name) v.name = o.name; /* tên đặt trên PNA là tên chính thức, quét Drive không ghi đè */ if (!o.access) v.access = folderLevel(v.parent, newTree); if (!o.access || ["name", "mime", "link", "modified", "size", "cat", "parent", "shared"].some(k => o[k] !== v[k])) ops.push({ type: "merge", ref: doc(db, "pna_items", id), data: v }); }
     for (const [id, o] of Object.entries(oldItems)) if (!newItems[id] && o.mime !== "link" && !o.isNote) ops.push({ type: "del", ref: doc(db, "pna_items", id) });
@@ -2416,13 +2398,10 @@ async function renameFolder(id) {
   const n = tree[id]; if (!n || n.depth < 2) return;
   const name = await ask("Đổi tên thư mục (tên trên Google Drive cũng được đổi theo).", { title: "ĐỔI TÊN THƯ MỤC", input: "Tên mới", value: n.name, ok: "Lưu" });
   if (!name || name === n.name) return;
-  // Tên trên PNA là tên chính thức: luôn lưu; Drive đổi theo nếu tài khoản Google có quyền, không được thì giữ tên PNA qua các lần quét
-  let dv = "";
-  try { await drive("https://www.googleapis.com/drive/v3/files/" + id + "?fields=id,name&supportsAllDrives=true", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }) }); }
-  catch (x) { dv = x.message || "lỗi Drive"; }
   try {
-    await setDoc(doc(db, "pna_tree", id), { name, pnaName: dv ? name : "" }, { merge: true }); n.name = name; n.pnaName = dv ? name : "";
-    await logAct("FOLDER_RENAME", name); toast(dv ? "Đã đổi tên trên PNA thành “" + name + "”. Google Drive chưa đổi theo: " + dv : "Đã đổi tên thành “" + name + "”.", "ok"); route();
+    await drive("https://www.googleapis.com/drive/v3/files/" + id + "?fields=id,name", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }) });
+    await setDoc(doc(db, "pna_tree", id), { name }, { merge: true }); n.name = name;
+    await logAct("FOLDER_RENAME", name); toast("Đã đổi tên thành “" + name + "”.", "ok"); route();
   } catch (x) { toast("Chưa đổi được tên: " + x.message, "err"); }
 }
 async function deleteFolder(id) {
@@ -2548,13 +2527,11 @@ async function doMove(id, isFolder, target) {
   try {
     const driveFile = isFolder || cur.mime !== "link";
     if (driveFile) {
-      try {
-        const f = await drive("https://www.googleapis.com/drive/v3/files/" + id + "?fields=parents&supportsAllDrives=true");
-        await drive("https://www.googleapis.com/drive/v3/files/" + id + "?addParents=" + target + "&removeParents=" + (f.parents || []).join(",") + "&fields=id&supportsAllDrives=true", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: "{}" });
-      } catch (x) { if (isFolder) return await moveFolderPna(id, target, x.message || "lỗi Drive"); throw x; }
+      const f = await drive("https://www.googleapis.com/drive/v3/files/" + id + "?fields=parents&supportsAllDrives=true");
+      await drive("https://www.googleapis.com/drive/v3/files/" + id + "?addParents=" + target + "&removeParents=" + (f.parents || []).join(",") + "&fields=id&supportsAllDrives=true", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: "{}" });
     }
     await logAct("MOVE", cur.name + " → " + folderLabel(target));
-    if (isFolder) { if (cur.pnaParent) await setDoc(doc(db, "pna_tree", id), { pnaParent: "" }, { merge: true }); toast("Đã chuyển thư mục “" + cur.name + "” vào “" + folderLabel(target) + "”. Đang cập nhật…", "ok"); await scanDrive(true); }
+    if (isFolder) { toast("Đã chuyển thư mục “" + cur.name + "” vào “" + folderLabel(target) + "”. Đang cập nhật…", "ok"); await scanDrive(true); }
     else {
       await setDoc(doc(db, "pna_items", id), { parent: target, cat: tree[target].cat }, { merge: true });
       cur.parent = target; cur.cat = tree[target].cat; delete cur.order;
@@ -2562,17 +2539,6 @@ async function doMove(id, isFolder, target) {
     }
     return true;
   } catch (x) { toast("Chưa chuyển được: " + x.message, "err"); return false; }
-}
-/* Drive không cho chuyển thư mục (thường do thư mục thuộc tài khoản Google khác): chuyển trên PNA, giữ qua các lần quét */
-async function moveFolderPna(id, target, why) {
-  const ids = subtreeIds(id), n = tree[id];
-  n.parent = target; n.pnaParent = target; fixTree(tree, items);
-  const ops = ids.map(i => ({ type: "merge", ref: doc(db, "pna_tree", i), data: i === id ? { parent: target, pnaParent: target, cat: tree[i].cat, depth: tree[i].depth } : { cat: tree[i].cat, depth: tree[i].depth } }))
-    .concat(Object.values(items).filter(f => ids.includes(f.parent)).map(f => ({ type: "merge", ref: doc(db, "pna_items", f.id), data: { cat: f.cat } })));
-  await commitOps(ops);
-  await logAct("MOVE", n.name + " → " + folderLabel(target) + " (trên PNA)");
-  toast("Đã chuyển thư mục “" + n.name + "” vào “" + folderLabel(target) + "” trên PNA. Google Drive chưa chuyển theo: " + why, "ok"); route();
-  return true;
 }
 /* Kéo thả: thả vào giữa thẻ thư mục (hoặc tên thư mục ở cột trái, đường dẫn) = chuyển vào; thả vào mép thẻ cùng cấp = đổi thứ tự */
 function dropTarget(e) {
@@ -4290,13 +4256,12 @@ async function afterAuth() {
   // Người quản lý: hiện ngay bản đã lưu trên máy, rồi đọc lại Drive
   const who = canUp() ? (isAdmin ? "admin" : "up:" + (user && user.uid)) : null;
   if (who) {
-    try { const c = JSON.parse(localStorage.getItem("pna_live2") || "null"); if (c && c.who === who && Date.now() - c.t < 6 * 3600e3) { const fsTree = tree; tree = { ...c.tree }; keepTree(tree, fsTree, null); for (const [id, n] of Object.entries(fsTree)) if (!tree[id]) tree[id] = n; for (const [id, it] of Object.entries(c.items)) items[id] = { ...it, ...(items[id] || {}) }; } } catch (e) {}
+    try { const c = JSON.parse(localStorage.getItem("pna_live2") || "null"); if (c && c.who === who && Date.now() - c.t < 6 * 3600e3) { Object.assign(tree, c.tree); for (const [id, it] of Object.entries(c.items)) items[id] = { ...it, ...(items[id] || {}) }; } } catch (e) {}
+    if (await loadLive()) { try { localStorage.setItem("pna_live2", JSON.stringify({ t: Date.now(), who, tree, items })); } catch (e) {} }
   }
   authReady = true;
   const dl = $("#dlgLogin"); if (dl.open && myGrant()) dl.close();
   route();
-  // Đọc lại Drive ở nền (không chặn trang); xong thì vẽ lại
-  if (who) loadLive().then(ok => { if (!ok) return; try { localStorage.setItem("pna_live2", JSON.stringify({ t: Date.now(), who, tree, items })); } catch (e) {} if (!document.querySelector("dialog[open]")) route(); }).catch(e => console.warn("Đọc Drive", e));
   setTimeout(() => thumbQueue(), 4000);
 }
 /* Tài liệu cũ chưa có mức truy cập: gán theo thư mục (mặc định Nội bộ — giữ đúng như trước) */
@@ -4349,16 +4314,7 @@ window.PNA = {
   route: () => route()
 };
 route();
-/* Đăng nhập Firebase không phản hồi (bộ nhớ trình duyệt bị kẹt, hay gặp trên Safari iPhone): sau 8 giây vẫn tải dữ liệu công khai để trang không treo */
-let authHeard = false;
-setTimeout(async () => {
-  if (authHeard) return;
-  console.warn("Firebase Auth chưa phản hồi — tải dữ liệu công khai");
-  toast("Chưa kết nối được đăng nhập. Nếu kéo dài, hãy xóa dữ liệu trang web này trong trình duyệt rồi mở lại.", "err");
-  try { if (!loaded.tree) { await loadSettings(); await loadTree(); } await loadItems(); route(); } catch (e) { console.warn(e); }
-}, 8000);
 onAuthStateChanged(auth, async u => {
-  authHeard = true;
   user = u;
   if (!u && session) { try { await signInAnonymously(auth); return; } catch (e) {} }
   if (!loaded.tree) { await loadSettings(); await loadTree(); }
