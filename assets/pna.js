@@ -2080,7 +2080,10 @@ async function adminLogin() {
   saveTok(cred && cred.accessToken || null);
 }
 function gisToken(prompt) {
-  return new Promise((res, rej) => {
+  return new Promise((res0, rej0) => {
+    // Trình duyệt chặn cửa sổ Google (hay gặp trên điện thoại) thì không có phản hồi: tự hủy sau 25 giây để trang không bị treo
+    const to = setTimeout(() => rej0(new Error("Hết thời gian chờ cấp quyền Google Drive")), 25000);
+    const res = r => { clearTimeout(to); res0(r); }, rej = e => { clearTimeout(to); rej0(e); };
     if (!(window.google && google.accounts && google.accounts.oauth2) || !CFG.CLIENT_ID) return rej(new Error("gis"));
     // Quản trị: luôn dùng tài khoản Google sở hữu thư mục PNA; thủ thư: email Google của chính họ
     const hint = isAdmin ? (CFG.DRIVE_OWNER || ADMINS[0] || "") : (user && user.email && !user.email.endsWith("@" + ACCT_DOMAIN) ? user.email : "") || (acct && acct.googleEmail) || "";
@@ -4288,11 +4291,12 @@ async function afterAuth() {
   const who = canUp() ? (isAdmin ? "admin" : "up:" + (user && user.uid)) : null;
   if (who) {
     try { const c = JSON.parse(localStorage.getItem("pna_live2") || "null"); if (c && c.who === who && Date.now() - c.t < 6 * 3600e3) { const fsTree = tree; tree = { ...c.tree }; keepTree(tree, fsTree, null); for (const [id, n] of Object.entries(fsTree)) if (!tree[id]) tree[id] = n; for (const [id, it] of Object.entries(c.items)) items[id] = { ...it, ...(items[id] || {}) }; } } catch (e) {}
-    if (await loadLive()) { try { localStorage.setItem("pna_live2", JSON.stringify({ t: Date.now(), who, tree, items })); } catch (e) {} }
   }
   authReady = true;
   const dl = $("#dlgLogin"); if (dl.open && myGrant()) dl.close();
   route();
+  // Đọc lại Drive ở nền (không chặn trang); xong thì vẽ lại
+  if (who) loadLive().then(ok => { if (!ok) return; try { localStorage.setItem("pna_live2", JSON.stringify({ t: Date.now(), who, tree, items })); } catch (e) {} if (!document.querySelector("dialog[open]")) route(); }).catch(e => console.warn("Đọc Drive", e));
   setTimeout(() => thumbQueue(), 4000);
 }
 /* Tài liệu cũ chưa có mức truy cập: gán theo thư mục (mặc định Nội bộ — giữ đúng như trước) */
@@ -4345,7 +4349,16 @@ window.PNA = {
   route: () => route()
 };
 route();
+/* Đăng nhập Firebase không phản hồi (bộ nhớ trình duyệt bị kẹt, hay gặp trên Safari iPhone): sau 8 giây vẫn tải dữ liệu công khai để trang không treo */
+let authHeard = false;
+setTimeout(async () => {
+  if (authHeard) return;
+  console.warn("Firebase Auth chưa phản hồi — tải dữ liệu công khai");
+  toast("Chưa kết nối được đăng nhập. Nếu kéo dài, hãy xóa dữ liệu trang web này trong trình duyệt rồi mở lại.", "err");
+  try { if (!loaded.tree) { await loadSettings(); await loadTree(); } await loadItems(); route(); } catch (e) { console.warn(e); }
+}, 8000);
 onAuthStateChanged(auth, async u => {
+  authHeard = true;
   user = u;
   if (!u && session) { try { await signInAnonymously(auth); return; } catch (e) {} }
   if (!loaded.tree) { await loadSettings(); await loadTree(); }
