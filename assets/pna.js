@@ -4287,7 +4287,7 @@ async function afterAuth() {
   // Người quản lý: hiện ngay bản đã lưu trên máy, rồi đọc lại Drive
   const who = canUp() ? (isAdmin ? "admin" : "up:" + (user && user.uid)) : null;
   if (who) {
-    try { const c = JSON.parse(localStorage.getItem("pna_live2") || "null"); if (c && c.who === who && Date.now() - c.t < 6 * 3600e3) { Object.assign(tree, c.tree); for (const [id, it] of Object.entries(c.items)) items[id] = { ...it, ...(items[id] || {}) }; } } catch (e) {}
+    try { const c = JSON.parse(localStorage.getItem("pna_live2") || "null"); if (c && c.who === who && Date.now() - c.t < 6 * 3600e3) { const fsTree = tree; tree = { ...c.tree }; keepTree(tree, fsTree, null); for (const [id, n] of Object.entries(fsTree)) if (!tree[id]) tree[id] = n; for (const [id, it] of Object.entries(c.items)) items[id] = { ...it, ...(items[id] || {}) }; } } catch (e) {}
     if (await loadLive()) { try { localStorage.setItem("pna_live2", JSON.stringify({ t: Date.now(), who, tree, items })); } catch (e) {} }
   }
   authReady = true;

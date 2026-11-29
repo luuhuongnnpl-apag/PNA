@@ -151,6 +151,13 @@ async function chanDoan(data) {
     acts.sort((a, b) => String(b.at).localeCompare(String(a.at)));
     acts.filter(a => /^(SV_|LOP_|HOSO|DRL)/.test(a.action || "")).slice(0, 15).forEach(a => out.push(`HĐ ${a.at} ${a.action}: ${String(a.detail || "").slice(0, 160)}`));
   }
+  if ((data.viec || []).includes("cay-thu-muc")) {
+    const t = {}; (await db.collection("pna_tree").get()).forEach(d => t[d.id] = d.data());
+    const ids = Object.keys(t), vong = ids.filter(id => { let x = t[id], g = 0; const seen = new Set(); while (x && g++ < 80) { if (seen.has(x.parent)) return true; seen.add(x.parent); x = t[x.parent]; } return g >= 80; });
+    out.push(`Cây: ${ids.length} thư mục · vòng lặp: ${vong.length}${vong.length ? " (" + vong.slice(0, 5).join(", ") + ")" : ""} · đổi trên PNA: ${ids.filter(i => t[i].pnaName || t[i].pnaParent).map(i => `${t[i].name}${t[i].pnaParent ? " → " + ((t[t[i].pnaParent] || {}).name || t[i].pnaParent) : ""}`).join("; ") || "không"}`);
+    const acts = []; (await db.collection("pna_activity").get()).forEach(d => acts.push(d.data()));
+    acts.filter(a => /^(FOLDER_|MOVE|SCAN|COLLECTION_)/.test(a.action || "")).sort((a, b) => String(b.at).localeCompare(String(a.at))).slice(0, 10).forEach(a => out.push(`HĐ ${a.at} ${a.action}: ${String(a.detail || "").slice(0, 120)}`));
+  }
   return out.join(" ‖ ");
 }
 const inbox = P("data", "inbox");
