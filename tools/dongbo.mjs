@@ -151,6 +151,10 @@ async function chanDoan(data) {
     acts.sort((a, b) => String(b.at).localeCompare(String(a.at)));
     acts.filter(a => /^(SV_|LOP_|HOSO|DRL)/.test(a.action || "")).slice(0, 15).forEach(a => out.push(`HĐ ${a.at} ${a.action}: ${String(a.detail || "").slice(0, 160)}`));
   }
+  if ((data.viec || []).includes("thu-doc")) {   // một lần đọc: kiểm tra Firestore còn hạn mức
+    try { const x = await db.doc("pna_settings/root").get(); out.push("Đọc thử Firestore: " + (x.exists ? "OK" : "OK (không có tài liệu)")); }
+    catch (e) { out.push("Đọc thử Firestore: LỖI " + (e.code || "") + " " + String(e.message || e).slice(0, 200)); }
+  }
   if ((data.viec || []).includes("cay-thu-muc")) {
     const t = {}; (await db.collection("pna_tree").get()).forEach(d => t[d.id] = d.data());
     const ids = Object.keys(t), vong = ids.filter(id => { let x = t[id], g = 0; const seen = new Set(); while (x && g++ < 80) { if (seen.has(x.parent)) return true; seen.add(x.parent); x = t[x.parent]; } return g >= 80; });
