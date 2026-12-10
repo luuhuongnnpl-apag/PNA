@@ -22,7 +22,7 @@ window.PNA_CONFIG = {
   // Tài khoản Google sở hữu thư mục gốc "PNA - Hệ thống cố vấn học tập" trên Drive
   DRIVE_OWNER: "luuhuong.dhnv@gmail.com",
   // Khóa reCAPTCHA Enterprise cho App Check (bật Hỏi AI); để trống thì nút Hỏi AI báo chờ kích hoạt
-  APPCHECK_SITE_KEY: "",
+  APPCHECK_SITE_KEY: "6LcpJkQuAAAAAGLVmHvgwIFqrUvr_ZL2uwwN-1h4",
   AI_MODEL: "gemini-3.8-flash",
   LINKS: {
     portal: "",
