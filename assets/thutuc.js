@@ -111,7 +111,7 @@ function renderCatalog() {
   const groups = {};
   list.forEach(t => (groups[t.nhom || "Khác"] = groups[t.nhom || "Khác"] || []).push(t));
   const who = !myEmail() ? `<p class="tt-note">Sinh viên đăng nhập bằng tài khoản do cố vấn học tập cấp để lập đơn. <button type="button" class="linkish" data-login>Đăng nhập</button></p>`
-    : ME.sv ? `<p class="tt-note">Xin chào <b>${esc(ME.sv.hoTen)}</b> — lớp ${esc(ME.sv.lop)}. Chọn thủ tục cần làm. <a href="#tt-cua-toi">Xem đơn đã gửi</a></p>`
+    : ME.sv ? `<p class="tt-note">Xin chào <b>${esc(ME.sv.hoTen)}</b> — lớp ${esc(ME.sv.lop)}. Chọn thủ tục cần làm. <a href="#tt-cua-toi">Xem đơn đã gửi</a>${document.getElementById("btnPw") && !document.getElementById("btnPw").hidden ? ` · <button type="button" class="linkish" data-chgpw style="display:inline">Đổi mật khẩu</button>` : ""}</p>`
     : isApprover() ? `<p class="tt-note">Bạn đang đăng nhập với vai trò người duyệt. <a href="#tt-duyet">Đơn cần xử lý</a></p>`
     : `<p class="tt-note">Tài khoản này chưa có hồ sơ sinh viên. Liên hệ cố vấn học tập để được cấp.</p>`;
   page("Thủ tục sinh viên", who + Object.entries(groups).map(([g, ts]) => `<h3 class="tt-h3">${esc(g)}</h3><div class="tt-cards">${ts.map(t => `

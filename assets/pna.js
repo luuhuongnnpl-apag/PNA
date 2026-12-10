@@ -9,7 +9,7 @@
     (giống mã lớp của PNL); quy tắc bảo mật Firestore kiểm soát phía máy chủ.
 */
 import { initializeApp } from "https://www.gstatic.com/firebasejs/12.0.0/firebase-app.js";
-import { getAuth, GoogleAuthProvider, signInWithPopup, signInAnonymously, onAuthStateChanged, signOut, signInWithEmailAndPassword, createUserWithEmailAndPassword, updatePassword } from "https://www.gstatic.com/firebasejs/12.0.0/firebase-auth.js";
+import { getAuth, GoogleAuthProvider, signInWithPopup, signInAnonymously, onAuthStateChanged, signOut, signInWithEmailAndPassword, createUserWithEmailAndPassword, updatePassword, EmailAuthProvider, reauthenticateWithCredential } from "https://www.gstatic.com/firebasejs/12.0.0/firebase-auth.js";
 import { mauHTML, mauOptions } from "./mauvb.js?v=20261128a";
 import { getFirestore, doc, getDoc, setDoc, deleteDoc, collection, getDocs, query, where, writeBatch, addDoc, Timestamp } from "https://www.gstatic.com/firebasejs/12.0.0/firebase-firestore.js";
 
@@ -4154,12 +4154,44 @@ document.addEventListener("keydown", e => {
 document.querySelectorAll("#dlgLogin .tab").forEach(b => b.onclick = () => setLoginTab(b.dataset.tab));
 $("#btnLogin").onclick = () => openLogin();
 $("#btnLogout").onclick = async () => { if (!await ask("Thoát khỏi Hệ thống cố vấn học tập trên máy này?")) return; saveSession(null); saveTok(null); acct = null; aiChat = null; aiCtxKey = null; aiDocCache = {}; $("#aiLog").innerHTML = ""; if (auth.currentUser && !auth.currentUser.isAnonymous) await signOut(auth); else { isAdmin = false; await afterAuth(); } toast("Đã thoát."); };
-$("#btnPw").onclick = async () => {
-  const pw = await ask("Đặt mật khẩu mới cho tài khoản đang đăng nhập (ít nhất 6 ký tự).", { title: "ĐỔI MẬT KHẨU", input: "Mật khẩu mới", ok: "Đổi mật khẩu" });
-  if (!pw) return;
-  try { await updatePassword(auth.currentUser, pw); toast("Đã đổi mật khẩu.", "ok"); }
-  catch (x) { toast(x.code === "auth/requires-recent-login" ? "Cần đăng nhập lại rồi đổi mật khẩu ngay." : x.code === "auth/weak-password" ? "Mật khẩu cần ít nhất 6 ký tự." : "Chưa đổi được: " + x.message, "err"); }
-};
+/* Người dùng (sinh viên…) tự đổi mật khẩu: xác nhận mật khẩu hiện tại để đăng nhập lại ngay, rồi đặt mật khẩu mới */
+function openChangePw() {
+  const u = auth.currentUser;
+  if (!u || u.isAnonymous || !(u.providerData || []).some(p => p.providerId === "password")) return toast("Tài khoản này đăng nhập bằng Google; đổi mật khẩu tại Google.", "err");
+  let dl = $("#dlgPw");
+  if (!dl) { dl = document.createElement("dialog"); dl.id = "dlgPw"; dl.className = "dlg"; document.body.appendChild(dl); }
+  dl.innerHTML = `<form class="dlg-in" autocomplete="on"><h3>ĐỔI MẬT KHẨU</h3>
+    <p class="muted" style="margin:0">Tài khoản: <b>${esc(showName(u.email))}</b></p>
+    <input type="text" name="username" autocomplete="username" value="${esc(showName(u.email))}" hidden>
+    <label class="fld"><span>Mật khẩu hiện tại</span><input id="cpOld" type="password" autocomplete="current-password" required></label>
+    <label class="fld"><span>Mật khẩu mới (ít nhất 6 ký tự)</span><input id="cpNew" type="password" autocomplete="new-password" minlength="6" required></label>
+    <label class="fld"><span>Nhập lại mật khẩu mới</span><input id="cpNew2" type="password" autocomplete="new-password" minlength="6" required></label>
+    <label class="fld chk inline"><input type="checkbox" id="cpShow"><span>Hiện mật khẩu</span></label>
+    <p class="muted" style="margin:0">Không nên dùng ngày sinh làm mật khẩu. Ghi nhớ mật khẩu mới; nếu quên, liên hệ cố vấn học tập để đặt lại.</p>
+    <p id="cpErr" class="err" style="color:#b91c1c;margin:0"></p>
+    <div class="dlg-act"><button type="button" class="btn" id="cpNo">Hủy</button><button type="submit" class="btn primary" id="cpYes">Đổi mật khẩu</button></div></form>`;
+  const q = sel => dl.querySelector(sel), err = m => q("#cpErr").textContent = m;
+  q("#cpShow").onchange = e => ["#cpOld", "#cpNew", "#cpNew2"].forEach(k => q(k).type = e.target.checked ? "text" : "password");
+  q("#cpNo").onclick = () => dl.close();
+  q("form").onsubmit = async e => {
+    e.preventDefault(); err("");
+    const oldPw = q("#cpOld").value, pw = q("#cpNew").value, pw2 = q("#cpNew2").value;
+    if (pw.length < 6) return err("Mật khẩu mới cần ít nhất 6 ký tự.");
+    if (pw !== pw2) return err("Hai lần nhập mật khẩu mới chưa khớp.");
+    if (pw === oldPw) return err("Mật khẩu mới phải khác mật khẩu hiện tại.");
+    const b = q("#cpYes"); b.disabled = true; b.textContent = "Đang đổi…";
+    try {
+      await reauthenticateWithCredential(u, EmailAuthProvider.credential(u.email, oldPw));
+      await updatePassword(u, pw);
+      dl.close(); toast("Đã đổi mật khẩu. Lần sau đăng nhập bằng mật khẩu mới.", "ok");
+    } catch (x) {
+      err(/auth\/(invalid-credential|wrong-password|invalid-login-credentials)/.test(x.code || "") ? "Mật khẩu hiện tại chưa đúng." : x.code === "auth/weak-password" ? "Mật khẩu mới quá yếu (ít nhất 6 ký tự)." : x.code === "auth/too-many-requests" ? "Nhập sai nhiều lần; hãy thử lại sau ít phút." : x.code === "auth/network-request-failed" ? "Mất kết nối mạng; hãy thử lại." : "Chưa đổi được: " + (x.message || x.code));
+    } finally { b.disabled = false; b.textContent = "Đổi mật khẩu"; }
+  };
+  dl.showModal(); setTimeout(() => q("#cpOld").focus(), 50);
+}
+$("#btnPw").onclick = openChangePw;
+document.addEventListener("click", e => { if (e.target.closest("[data-chgpw]")) openChangePw(); });
 async function googleLogin() {
   const prov = new GoogleAuthProvider();
   prov.setCustomParameters({ prompt: "select_account" });
@@ -4346,6 +4378,7 @@ async function pwResetStatus(email) {
 }
 /* Cầu nối cho các phân hệ (Thủ tục sinh viên…) */
 window.PNA = {
+  openChangePw,
   app, db, auth, esc, toast, ask, go, logAct, toEmail, showName, createAuthUser, ACCT_DOMAIN, can, ROLES_OF: () => ROLES, requestPwReset, pwResetStatus, pwResetDialog, pwStText,
   get user() { return user; }, get isAdmin() { return isAdmin; }, get acct() { return acct; }, get authReady() { return authReady; },
   route: () => route()
