@@ -9,7 +9,7 @@
    ===================================================================== */
 import { doc, getDoc, setDoc, updateDoc, addDoc, deleteDoc, collection, getDocs, query, where, writeBatch } from "https://www.gstatic.com/firebasejs/12.0.0/firebase-firestore.js";
 import { THU_TUC, STEP_ROLES, TT_VER, HV, KHOA_QL, MAU_QC } from "./thutuc-data.js?v=20261128y";
-import { importStudentFile, delimited, validateStudents } from "./student-import.js?v=20261218a";
+import { importStudentFile, delimited, validateStudents, dateISO } from "./student-import.js?v=20261218a";
 
 const P = window.PNA;
 const db = P.db, esc = P.esc;
@@ -501,12 +501,7 @@ async function renderList(kind) {
 
 /* ---------- Lớp & tài khoản sinh viên ---------- */
 const normMssv = s => String(s || "").trim().replace(/\s+/g, "");
-function parseDate(s) {
-  s = String(s || "").trim(); let m;
-  if ((m = /^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})$/.exec(s))) return `${m[3]}-${m[2].padStart(2, "0")}-${m[1].padStart(2, "0")}`;
-  if ((m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s))) return s;
-  return "";
-}
+function parseDate(s) { return dateISO(s); }
 const SV_VT = [["sinh-vien", () => "Sinh viên"], ["bcs", () => ((P.ROLES_OF && P.ROLES_OF().bcs) || {}).name || "Ban cán sự lớp"], ["bch", () => ((P.ROLES_OF && P.ROLES_OF().bch) || {}).name || "BCH chi đoàn, chi hội"]];
 const pwFrom = iso => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso || ""); return m ? m[3] + m[2] + m[1] : Math.random().toString(36).slice(2, 10); };
 async function renderLop(sel) {
@@ -551,8 +546,8 @@ async function renderLop(sel) {
           <div class="grid2">
             <label class="fld"><span>Mã sinh viên *</span><input id="svMssv" autocomplete="off" required placeholder="VD: 2601LHOA001"></label>
             <label class="fld"><span>Họ và tên *</span><input id="svName" autocomplete="off" required placeholder="Nhập họ và tên đầy đủ"></label>
-            <label class="fld"><span>Ngày sinh</span><input id="svBirth" type="date"></label>
-            <label class="fld"><span>Số điện thoại</span><input id="svPhone" type="tel" autocomplete="off" placeholder="VD: 0912345678"></label>
+            <label class="fld"><span>Ngày sinh (dd/mm/yyyy)</span><input id="svBirth" type="text" autocomplete="off" placeholder="18/05/2006"></label>
+            <label class="fld"><span>Số điện thoại (không bắt buộc)</span><input id="svPhone" type="tel" autocomplete="off" placeholder="VD: 0912345678"></label>
             <label class="fld"><span>Email Google (không bắt buộc)</span><input id="svMail" type="email" autocomplete="off" placeholder="sinhvien@gmail.com"></label>
           </div>
           <button type="submit" class="btn primary">＋ Thêm vào danh sách chờ</button>
@@ -651,9 +646,9 @@ function bindStudentImport(cur, knownStudents, rosterLoaded) {
   const fields=[["mssv","Mã SV","110px"],["name","Họ và tên","165px"],["birth","Ngày sinh (dd/mm/yyyy)","125px"],["phone","Điện thoại","125px"],["mail","Email Google","170px"]];
   const draw = () => {
     get("svPreview").hidden=!pending.length;
-    tbody.innerHTML=pending.map((r,i)=>'<tr>'+fields.map(([k,label,width])=>'<td><input class="fld-sel" data-svfield="'+k+'" aria-label="'+label+' dòng '+(i+1)+'" style="width:100%;min-width:'+width+'" value="'+esc(r[k]||"")+'"></td>').join("")+'<td data-svstatus style="min-width:150px"></td><td><button type="button" class="btn sm" data-svremove="'+i+'" aria-label="Bỏ dòng '+(i+1)+'">Bỏ</button></td></tr>').join("");
+    tbody.innerHTML=pending.map((r,i)=>'<tr>'+fields.map(([k,label,width])=>'<td><input class="fld-sel" data-svfield="'+k+'" aria-label="'+label+' dòng '+(i+1)+'" style="width:100%;min-width:'+width+'" value="'+esc(k==="birth"?(dateISO(r[k])?fmtD(dateISO(r[k])):r[k]||""):r[k]||"")+'"></td>').join("")+'<td data-svstatus style="min-width:150px"></td><td><button type="button" class="btn sm" data-svremove="'+i+'" aria-label="Bỏ dòng '+(i+1)+'">Bỏ</button></td></tr>').join("");
     Array.from(tbody.children).forEach((tr,i)=>{
-      tr.querySelectorAll("[data-svfield]").forEach(input=>input.oninput=()=>{pending[i][input.dataset.svfield]=input.value;validate();});
+      tr.querySelectorAll("[data-svfield]").forEach(input=>{input.oninput=()=>{pending[i][input.dataset.svfield]=input.value;validate();}; if(input.dataset.svfield==="birth") input.onblur=()=>{const iso=dateISO(input.value);if(iso){input.value=fmtD(iso);pending[i].birth=input.value;validate();}};});
       tr.querySelector("[data-svremove]").onclick=()=>{pending.splice(i,1);draw();};
     });
     validate();
@@ -666,6 +661,7 @@ function bindStudentImport(cur, knownStudents, rosterLoaded) {
     const blob=new Blob(["\ufeffMã SV,Họ và tên,Ngày sinh,Điện thoại,Gmail\r\n"],{type:"text/csv;charset=utf-8"});
     const url=URL.createObjectURL(blob), a=document.createElement("a"); a.href=url;a.download="Mau-cap-tai-khoan-sinh-vien.csv";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
   };
+  get("svBirth").onblur=()=>{const iso=dateISO(get("svBirth").value);if(iso)get("svBirth").value=fmtD(iso);};
   get("svManual").onsubmit=e=>{
     e.preventDefault();if(busy)return;
     const row={mssv:get("svMssv").value,name:get("svName").value,birth:get("svBirth").value,phone:get("svPhone").value,mail:get("svMail").value};
