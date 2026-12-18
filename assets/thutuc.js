@@ -9,6 +9,7 @@
    ===================================================================== */
 import { doc, getDoc, setDoc, updateDoc, addDoc, deleteDoc, collection, getDocs, query, where, writeBatch } from "https://www.gstatic.com/firebasejs/12.0.0/firebase-firestore.js";
 import { THU_TUC, STEP_ROLES, TT_VER, HV, KHOA_QL, MAU_QC } from "./thutuc-data.js?v=20261128y";
+import { importStudentFile, delimited, validateStudents } from "./student-import.js?v=20261218a";
 
 const P = window.PNA;
 const db = P.db, esc = P.esc;
@@ -521,30 +522,61 @@ async function renderLop(sel) {
       <tr data-lop=""><td><input placeholder="VD: 2601LHOA" data-f="id"></td><td><input data-f="ten" placeholder="Tên lớp"></td><td><input data-f="nganh" placeholder="Luật"></td><td><input data-f="khoa" style="width:70px" placeholder="2026"></td><td><input data-f="cvht" placeholder="gv@gmail.com"></td><td><button type="button" class="btn primary" data-lopsave>Thêm lớp</button></td></tr>
       </tbody></table></div><p class="err" id="lopErr"></p></details>` : "";
   if (!cur) return page("Lớp & tài khoản sinh viên", adminLop + `<p class="empty">${isAdmin() ? "Chưa có lớp nào. Thêm lớp ở bảng trên." : "Bạn chưa được gắn làm cố vấn học tập của lớp nào. Liên hệ quản trị viên."}</p>`), bindLop(lops);
-  let svs = [];
+  let svs = [], knownStudents = [], rosterLoaded = false;
   try {
-    // quy tắc bảo mật chỉ cho cố vấn đọc hồ sơ có tên mình trong trường cvht, nên truy vấn theo trường đó
-    const q = isAdmin() ? query(collection(db, "pna_sv"), where("lop", "==", cur.id)) : query(collection(db, "pna_sv"), where("cvht", "array-contains", myEmail()));
-    (await getDocs(q)).forEach(d => { if (d.data().lop === cur.id) svs.push({ id: d.id, ...d.data() }); });
+    // Kiểm tra trùng cả các lớp mà người quản lý được phép đọc.
+    const q = isAdmin() ? collection(db, "pna_sv") : query(collection(db, "pna_sv"), where("cvht", "array-contains", myEmail()));
+    (await getDocs(q)).forEach(d => { const student = { id: d.id, ...d.data() }; knownStudents.push(student); if (student.lop === cur.id) svs.push(student); });
+    rosterLoaded = true;
   } catch (e) { P.toast("Không tải được danh sách sinh viên: " + e.message, "err"); }
   svs.sort((a, b) => String(a.mssv).localeCompare(String(b.mssv)));
   page("Lớp & tài khoản sinh viên", adminLop + `
     <div class="tt-head"><label class="fld" style="flex-direction:row;align-items:center;gap:8px">Lớp <select id="lopSel" class="fld-sel" style="width:auto">${lops.map(l => `<option value="${esc(l.id)}"${l.id === cur.id ? " selected" : ""}>${esc(l.id)}${l.ten ? " — " + esc(l.ten) : ""}</option>`).join("")}</select></label>
       <span class="muted">Cố vấn: ${esc((cur.cvht || []).join(", ") || "chưa gắn")} · ${svs.length} sinh viên</span></div>
     <details class="more" open><summary>Cấp tài khoản sinh viên</summary>
-      <p class="muted">Dán danh sách từ Excel, mỗi dòng một sinh viên theo thứ tự cột: <b>Mã SV · Họ và tên · Ngày sinh (dd/mm/yyyy) · Số điện thoại · Gmail (không bắt buộc)</b>.
-      Không có Gmail: tên đăng nhập là mã sinh viên, mật khẩu ban đầu là ngày sinh dạng <code>ddmmyyyy</code> (sinh viên đổi sau khi đăng nhập). Sinh viên quên mật khẩu: bấm <b>Đặt lại mật khẩu</b> ở dòng của sinh viên trong bảng dưới. Có Gmail: sinh viên bấm “Đăng nhập bằng Google”.</p>
-      <textarea id="svPaste" rows="5" class="fld-sel" placeholder="2601LHOA001	Nguyễn Văn An	05/09/2008	0912345678"></textarea>
-      <div class="dlg-act" style="justify-content:flex-start"><button type="button" class="btn primary" id="svCreate">Cấp tài khoản</button></div>
-      <p class="err" id="svErr"></p><div id="svOut"></div></details>
+      <p class="muted">Lớp được cấp: <b>${esc(cur.id)} — ${esc(cur.ten || cur.id)}</b>. Kiểm tra thông tin trước khi tạo tài khoản.</p>
+      <div class="tabs tt-tabs" id="svModes" role="group" aria-label="Cách nhập danh sách">
+        <button type="button" class="tab on" data-svmode="file" aria-pressed="true">Nhập từ Excel / Word</button>
+        <button type="button" class="tab" data-svmode="manual" aria-pressed="false">Nhập thủ công</button>
+        <button type="button" class="tab" data-svmode="paste" aria-pressed="false">Dán danh sách</button>
+      </div>
+      <div data-svpane="file" class="sbox" style="padding:14px;margin:8px 0">
+        <label class="fld"><span>Chọn tệp danh sách (.xlsx, .docx, .csv)</span><input type="file" id="svFile" accept=".xlsx,.docx,.csv"></label>
+        <p class="muted">Dùng bảng có hàng tiêu đề Mã SV, Họ và tên, Ngày sinh, Điện thoại, Gmail. Có thể có thêm cột STT; hệ thống nhận diện theo tên cột.</p>
+        <label class="fld" id="svSheetWrap" hidden><span>Chọn trang tính / bảng cần nhập</span><select id="svSheet" class="fld-sel"></select></label>
+        <div class="dlg-act" style="justify-content:flex-start;flex-wrap:wrap"><button type="button" class="btn" id="svSample">Tải mẫu CSV (mở bằng Excel)</button></div>
+      </div>
+      <div data-svpane="manual" class="sbox" style="padding:14px;margin:8px 0" hidden>
+        <form id="svManual">
+          <div class="grid2">
+            <label class="fld"><span>Mã sinh viên *</span><input id="svMssv" autocomplete="off" required placeholder="VD: 2601LHOA001"></label>
+            <label class="fld"><span>Họ và tên *</span><input id="svName" autocomplete="off" required placeholder="Nhập họ và tên đầy đủ"></label>
+            <label class="fld"><span>Ngày sinh</span><input id="svBirth" type="date"></label>
+            <label class="fld"><span>Số điện thoại</span><input id="svPhone" type="tel" autocomplete="off" placeholder="VD: 0912345678"></label>
+            <label class="fld"><span>Email Google (không bắt buộc)</span><input id="svMail" type="email" autocomplete="off" placeholder="sinhvien@gmail.com"></label>
+          </div>
+          <button type="submit" class="btn primary">＋ Thêm vào danh sách chờ</button>
+        </form>
+      </div>
+      <div data-svpane="paste" class="sbox" style="padding:14px;margin:8px 0" hidden>
+        <label class="fld"><span>Dán danh sách từ Excel (Mã SV · Họ và tên · Ngày sinh · Điện thoại · Gmail)</span><textarea id="svPaste" rows="5" placeholder="Mã SV&#9;Họ và tên&#9;Ngày sinh&#9;Điện thoại&#9;Gmail"></textarea></label>
+        <button type="button" class="btn" id="svParse">Đọc danh sách đã dán</button>
+      </div>
+      <p class="muted">Không có email Google: đăng nhập bằng mã SV, mật khẩu ban đầu là ngày sinh (ddmmyyyy), hoặc mật khẩu ngẫu nhiên nếu chưa có ngày sinh. Có email Google: đăng nhập bằng Google. Số điện thoại không bắt buộc.</p>
+      <p class="err" id="svErr" role="alert"></p><p class="muted" id="svInfo" role="status"></p>
+      <div id="svPreview" hidden>
+        <div class="tt-head"><b id="svSummary"></b><button type="button" class="btn sm" id="svClear">Xóa danh sách chờ</button></div>
+        <div class="tbl-wrap"><table class="adm-table ftbl"><thead><tr><th>Mã SV</th><th>Họ và tên</th><th>Ngày sinh</th><th>Điện thoại</th><th>Email Google</th><th>Kiểm tra</th><th></th></tr></thead><tbody id="svPreviewRows"></tbody></table></div>
+        <div class="dlg-act" style="justify-content:flex-start"><button type="button" class="btn primary" id="svCreate" disabled>Cấp tài khoản</button></div>
+      </div>
+      <div id="svOut"></div></details>
     <p class="muted">Cột <b>Vai trò</b>: chọn Ban cán sự lớp hoặc BCH chi đoàn, chi hội để giao quyền trong phạm vi lớp (xem hồ sơ lớp, xác nhận phong trào, lập và ký trình biên bản họp lớp, xác nhận đơn ở bước Ban cán sự, soạn thông báo). Mức quyền từng vai trò do quản trị viên đặt ở <a href="#tai-khoan">Tài khoản & phân quyền</a>.</p>
     <div class="tbl-wrap"><table class="adm-table ftbl"><thead><tr><th>Mã SV</th><th>Họ và tên</th><th>Ngày sinh</th><th>Điện thoại</th><th>Đăng nhập bằng</th><th>Vai trò (ban quản trị lớp)</th><th></th></tr></thead><tbody>
     ${svs.map(s => `<tr><td><b>${esc(s.mssv)}</b></td><td>${esc(s.hoTen)}</td><td>${esc(fmtD(s.ngaySinh))}</td><td>${esc(s.sdt || "")}</td><td>${esc(P.showName(s.id))}${s.id.endsWith("@" + P.ACCT_DOMAIN) ? "" : " <small class=\"muted\">(Google)</small>"}<span class="pw-st" data-pwst="${esc(s.id)}"></span></td><td><select class="fld-sel sv-vt" data-svvt="${esc(s.id)}" style="width:auto">${SV_VT.map(([k, n]) => `<option value="${k}"${(s.vaiTro || "sinh-vien") === k ? " selected" : ""}>${esc(n())}</option>`).join("")}</select></td><td style="white-space:nowrap"><button type="button" class="btn sm" data-svedit="${esc(s.id)}">✎ Sửa</button> ${s.id.endsWith("@" + P.ACCT_DOMAIN) ? `<button type="button" class="btn sm" data-svpw="${esc(s.id)}">Đặt lại mật khẩu</button> ` : ""}<button type="button" class="btn sm" data-svdel="${esc(s.id)}">Xóa</button></td></tr>`).join("") || `<tr><td colspan="7" class="muted">Chưa có sinh viên.</td></tr>`}
     </tbody></table></div>`);
   bindLop(lops);
   $("#lopSel").onchange = e => go("tt-lop/" + e.target.value);
-  /* Danh sách chuyển sang từ trang lớp của Hồ sơ sinh viên */
-  try { const pf = JSON.parse(sessionStorage.getItem("pna_sv_prefill") || "null"); if (pf && pf.lop === cur.id) { $("#svPaste").value = pf.text; sessionStorage.removeItem("pna_sv_prefill"); $("#svPaste").scrollIntoView({ block: "center" }); } } catch (e) {}
+  bindStudentImport(cur, knownStudents, rosterLoaded);
   /* Giao vai trò ban quản trị lớp (ban cán sự, BCH chi đoàn) — quyền cụ thể theo bảng phân quyền */
   document.querySelectorAll("[data-svvt]").forEach(sel => sel.onchange = async () => {
     const s = svs.find(x => x.id === sel.dataset.svvt); if (!s) return; const vt = sel.value, at = new Date().toISOString();
@@ -595,34 +627,125 @@ async function renderLop(sel) {
     try { await deleteDoc(doc(db, "pna_sv", em)); try { await deleteDoc(doc(db, "pna_accounts", em)); } catch (e) {} P.logAct("SV_DEL", em); renderLop(cur.id); }
     catch (e) { P.toast("Chưa xóa được: " + e.message, "err"); }
   });
-  $("#svCreate").onclick = async () => {
-    const err = $("#svErr"), out = $("#svOut"); err.textContent = ""; out.innerHTML = "";
-    const rows = $("#svPaste").value.split(/\n+/).map(l => l.split(/\t|;|,(?=\s*\S)/).map(x => x.trim())).filter(r => r[0]);
-    if (!rows.length) return err.textContent = "Chưa có dòng nào.";
-    const bad = rows.filter(r => !r[1]); if (bad.length) return err.textContent = "Thiếu họ tên ở dòng: " + bad.map(r => r[0]).join(", ");
-    const btn = $("#svCreate"); btn.disabled = true; const res = [];
-    for (const r of rows) {
-      const mssv = normMssv(r[0]), hoTen = r[1], ngaySinh = parseDate(r[2]), sdt = r[3] || "", gmail = (r[4] || "").toLowerCase();
-      const email = gmail && gmail.includes("@") ? gmail : P.toEmail(mssv), pw = gmail ? "" : pwFrom(ngaySinh);
-      btn.textContent = `Đang cấp ${res.length + 1}/${rows.length}…`;
-      try {
-        let note = "";
-        if (!gmail) { try { await P.createAuthUser(email, pw); } catch (e) { if (String(e.code || e.message).includes("email-already-in-use")) note = "tài khoản đã có, giữ mật khẩu cũ"; else throw e; } }
-        const at = new Date().toISOString();
-        const cu = svs.find(x => x.id === email);   // giữ vai trò ban cán sự, BCH nếu đã giao
-        await setDoc(doc(db, "pna_accounts", email), { role: (cu && cu.vaiTro) || "sinh-vien", name: hoTen, username: gmail ? "" : mssv, cats: ["*"], updated: at, by: myEmail() }, { merge: true });
-        await setDoc(doc(db, "pna_sv", email), { email, mssv, hoTen, ngaySinh, sdt, lop: cur.id, nganh: cur.nganh || "", khoa: cur.khoa || "", cvht: cur.cvht || [], updated: at, by: myEmail() }, { merge: true });
-        try { await setDoc(doc(db, "pna_hoso", mssv), { email, updated: at, by: myEmail() }, { merge: true }); } catch (e) {}   // gắn tài khoản vào hồ sơ vòng đời (nếu đã có)
-        res.push([mssv, hoTen, gmail ? gmail + " (Google)" : mssv, note || (pw ? pw : ""), "✓"]);
-      } catch (e) { res.push([mssv, hoTen, "", "", "Lỗi: " + (e.code || e.message)]); }
+}
+/* Nhập trực tiếp, từ tệp hoặc từ hồ sơ có sẵn đều đi qua một danh sách chờ duy nhất. */
+function bindStudentImport(cur, knownStudents, rosterLoaded) {
+  const root = $("#svModes").closest("details"), get = id => root.querySelector("#"+id);
+  const err = get("svErr"), info = get("svInfo"), out = get("svOut"), tbody = get("svPreviewRows"), btn = get("svCreate");
+  let pending = [], choices = [], busy = false, fileToken = 0, checked = [];
+  const mode = which => {
+    root.querySelectorAll("[data-svmode]").forEach(b=>{const on=b.dataset.svmode===which;b.classList.toggle("on",on);b.setAttribute("aria-pressed",String(on));});
+    root.querySelectorAll("[data-svpane]").forEach(p=>p.hidden=p.dataset.svpane!==which);
+  };
+  const validate = () => {
+    checked=validateStudents(pending,knownStudents,P.toEmail,P.ACCT_DOMAIN);
+    checked.forEach((r,i)=>{
+      const status=tbody.children[i]?.querySelector("[data-svstatus]");
+      if(status){status.textContent=r.errors.join("; ")||"Hợp lệ";status.className=r.errors.length?"err":"muted";}
+    });
+    const valid=checked.filter(r=>!r.errors.length).length;
+    get("svSummary").textContent=valid+"/"+checked.length+" sinh viên hợp lệ"+(valid<checked.length?" · Sửa hoặc bỏ dòng lỗi":"");
+    btn.disabled=busy||!rosterLoaded||!checked.length||valid!==checked.length;
+    btn.textContent="Cấp "+checked.length+" tài khoản";
+  };
+  const fields=[["mssv","Mã SV","110px"],["name","Họ và tên","165px"],["birth","Ngày sinh (dd/mm/yyyy)","125px"],["phone","Điện thoại","125px"],["mail","Email Google","170px"]];
+  const draw = () => {
+    get("svPreview").hidden=!pending.length;
+    tbody.innerHTML=pending.map((r,i)=>'<tr>'+fields.map(([k,label,width])=>'<td><input class="fld-sel" data-svfield="'+k+'" aria-label="'+label+' dòng '+(i+1)+'" style="width:100%;min-width:'+width+'" value="'+esc(r[k]||"")+'"></td>').join("")+'<td data-svstatus style="min-width:150px"></td><td><button type="button" class="btn sm" data-svremove="'+i+'" aria-label="Bỏ dòng '+(i+1)+'">Bỏ</button></td></tr>').join("");
+    Array.from(tbody.children).forEach((tr,i)=>{
+      tr.querySelectorAll("[data-svfield]").forEach(input=>input.oninput=()=>{pending[i][input.dataset.svfield]=input.value;validate();});
+      tr.querySelector("[data-svremove]").onclick=()=>{pending.splice(i,1);draw();};
+    });
+    validate();
+  };
+  const setRows = rows => {pending=rows.map(r=>({...r}));out.innerHTML="";err.textContent="";draw();};
+  const replaceAllowed=async()=>!pending.length||await P.ask("Thay danh sách chờ hiện tại bằng danh sách vừa nhập?");
+  const disableInputs = on => {root.querySelectorAll("button, input, textarea, select").forEach(el=>el.disabled=on); if(!on)validate();};
+  root.querySelectorAll("[data-svmode]").forEach(b=>b.onclick=()=>mode(b.dataset.svmode));
+  get("svSample").onclick=()=>{
+    const blob=new Blob(["\ufeffMã SV,Họ và tên,Ngày sinh,Điện thoại,Gmail\r\n"],{type:"text/csv;charset=utf-8"});
+    const url=URL.createObjectURL(blob), a=document.createElement("a"); a.href=url;a.download="Mau-cap-tai-khoan-sinh-vien.csv";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+  };
+  get("svManual").onsubmit=e=>{
+    e.preventDefault();if(busy)return;
+    const row={mssv:get("svMssv").value,name:get("svName").value,birth:get("svBirth").value,phone:get("svPhone").value,mail:get("svMail").value};
+    pending.push(row);out.innerHTML="";err.textContent="";info.textContent="Đã thêm sinh viên vào danh sách chờ.";draw();get("svManual").reset();get("svMssv").focus();
+  };
+  get("svFile").onchange=async e=>{
+    const f=e.target.files[0];if(!f||busy)return;
+    const token=++fileToken;err.textContent="";info.textContent="Đang đọc "+f.name+"…";
+    get("svSheetWrap").hidden=true;choices=[];
+    try {
+      const parsed=await importStudentFile(f);if(token!==fileToken||!root.isConnected)return;
+      if(!await replaceAllowed()){info.textContent="Đã giữ danh sách chờ hiện tại.";return;}
+      if(token!==fileToken||!root.isConnected)return;
+      choices=parsed;get("svSheet").dataset.current=choices[0].label;get("svSheet").innerHTML=choices.map((c,i)=>'<option value="'+i+'">'+esc(c.label)+' ('+c.rows.length+' sinh viên)</option>').join("");
+      get("svSheetWrap").hidden=choices.length<2;
+      setRows(choices[0].rows);
+      info.textContent="Đã đọc "+f.name+" — "+choices[0].label+". Kiểm tra và sửa trực tiếp trong bảng.";
+    } catch(x){if(token===fileToken){err.textContent=x.message||"Không đọc được tệp.";info.textContent="";}}
+    finally {if(token===fileToken)e.target.value="";}
+  };
+  get("svSheet").onchange=async e=>{
+    const c=choices[Number(e.target.value)];if(!c||busy)return;
+    if(!await replaceAllowed()) {const idx=choices.findIndex(x=>x.label===get("svSheet").dataset.current);e.target.value=String(Math.max(0,idx));return;}
+    get("svSheet").dataset.current=c.label;setRows(c.rows);info.textContent="Đã đọc "+c.label+".";
+  };
+  get("svParse").onclick=async()=>{
+    err.textContent="";try{const rows=delimited(get("svPaste").value,true);if(!rows.length)throw new Error("Chưa có dòng sinh viên.");if(await replaceAllowed()){setRows(rows);info.textContent="Đã đọc danh sách đã dán.";}}catch(x){err.textContent=x.message;}
+  };
+  get("svClear").onclick=async()=>{if(await P.ask("Xóa toàn bộ danh sách chờ? Chưa có tài khoản nào từ danh sách này được tạo.")){setRows([]);info.textContent="";}};
+  try {
+    const pf=JSON.parse(sessionStorage.getItem("pna_sv_prefill")||"null");
+    if(pf&&pf.lop===cur.id){mode("paste");get("svPaste").value=pf.text;setRows(delimited(pf.text,true));sessionStorage.removeItem("pna_sv_prefill");info.textContent="Danh sách chuyển từ Hồ sơ sinh viên. Hãy kiểm tra trước khi cấp.";get("svPreview").scrollIntoView({block:"center"});}
+  }catch(e){err.textContent="Không đọc được danh sách từ hồ sơ: "+e.message;}
+  if(!rosterLoaded)err.textContent="Chưa tải được danh sách tài khoản để kiểm tra trùng. Hãy tải lại trang trước khi cấp.";
+  btn.onclick=async()=>{
+    if(busy)return;validate();if(btn.disabled)return;
+    busy=true;++fileToken;disableInputs(true);
+    if(!await P.ask("Cấp "+checked.length+" tài khoản sinh viên cho lớp "+cur.id+"?")){busy=false;disableInputs(false);return;}
+    const rows=checked.slice(),res=[];
+    for(const r of rows){
+      const {mssv,name:hoTen,birth:ngaySinh,phone:sdt,mail:gmail,email}=r;
+      const pw=gmail?"":ngaySinh?pwFrom(ngaySinh):Array.from(crypto.getRandomValues(new Uint8Array(8)),n=>n.toString(16).padStart(2,"0")).join("");
+      btn.textContent="Đang cấp "+(res.length+1)+"/"+rows.length+"…";
+      try{
+        // Bảo vệ tài khoản đã có của quản trị, cố vấn hoặc sinh viên thuộc lớp khác.
+        let preservedRole="sinh-vien";
+        if(isAdmin()){
+          const [profile,account]=await Promise.all([getDoc(doc(db,"pna_sv",email)),getDoc(doc(db,"pna_accounts",email))]);
+          if(profile.exists())throw new Error("Đã có hồ sơ sinh viên; dùng chức năng Sửa.");
+          if(account.exists()&&!SV_VT.some(([k])=>k===account.data().role))throw new Error("Email đã dùng cho tài khoản không phải sinh viên.");
+          if(account.exists())preservedRole=account.data().role;
+        }
+        let hs=null;
+        try{const snap=await getDoc(doc(db,"pna_hoso",mssv));if(snap.exists())hs=snap.data();}catch(e){}
+        if(hs&&hs.lop&&hs.lop!==cur.id)throw new Error("Mã SV đang thuộc lớp "+hs.lop+".");
+        if(hs&&hs.email&&hs.email.toLowerCase()!==email)throw new Error("Hồ sơ đã được gắn tài khoản khác.");
+        let note="";
+        if(!gmail){try{await P.createAuthUser(email,pw);}catch(e){if(String(e.code||e.message).includes("email-already-in-use"))note="Tài khoản đã có, giữ mật khẩu cũ";else throw e;}}
+        const at=new Date().toISOString(), batch=writeBatch(db);
+        batch.set(doc(db,"pna_accounts",email),{role:preservedRole,name:hoTen,username:gmail?"":mssv,cats:["*"],updated:at,by:myEmail()},{merge:true});
+        batch.set(doc(db,"pna_sv",email),{email,mssv,hoTen,ngaySinh,sdt,lop:cur.id,nganh:cur.nganh||"",khoa:cur.khoa||"",cvht:cur.cvht||[],updated:at,by:myEmail()},{merge:true});
+        if(isAdmin()&&(!hs||!hs.mssv))batch.set(doc(db,"pna_hoso",mssv),{mssv,hoTen,ten:hoTen.split(" ").pop(),ngaySinh,sdt,lop:cur.id,nganh:cur.nganh||"",khoa:cur.khoa||"",he:cur.he||"",cvht:cur.cvht||[],trangThai:"dang-hoc",email,created:at,updated:at,by:myEmail()},{merge:true});
+        await batch.commit();
+        let status="✓";
+        if(hs&&hs.mssv){try{await setDoc(doc(db,"pna_hoso",mssv),{email,updated:at,by:myEmail()},{merge:true});}catch(e){status="✓ (chưa liên kết hồ sơ)";}}
+        else if(!isAdmin())status="✓ (hồ sơ cần quản trị viên bổ sung)";
+        res.push([mssv,hoTen,gmail?gmail+" (Google)":mssv,note||pw,status]);
+      }catch(e){res.push([mssv,hoTen,"","","Lỗi: "+(e.code||e.message)]);}
     }
-    P.logAct("SV_CREATE", cur.id + " · " + res.filter(x => x[4] === "✓").length + " tài khoản");
-    await renderLop(cur.id);   // làm mới danh sách lớp, rồi hiện kết quả
-    $("#svOut").innerHTML = `<p><b>Kết quả</b> — sao chép bảng này gửi sinh viên (mật khẩu chỉ hiện một lần):</p><div class="tbl-wrap"><table class="adm-table ftbl" id="svRes"><thead><tr><th>Mã SV</th><th>Họ tên</th><th>Tên đăng nhập</th><th>Mật khẩu ban đầu</th><th></th></tr></thead><tbody>${res.map(r => `<tr>${r.map(c => `<td>${esc(c)}</td>`).join("")}</tr>`).join("")}</tbody></table></div><button type="button" class="btn" id="svCopy">Sao chép bảng</button>`;
-    $("#svOut").closest("details").open = true; $("#svOut").scrollIntoView({ block: "center" });
-    $("#svCopy").onclick = () => { navigator.clipboard.writeText(res.map(r => r.slice(0, 4).join("\t")).join("\n")); P.toast("Đã sao chép."); };
+    const success=res.filter(x=>x[4].startsWith("✓"));
+    P.logAct("SV_CREATE",cur.id+" · "+success.length+" tài khoản");
+    if(!root.isConnected){P.toast("Đã cấp "+success.length+"/"+rows.length+" tài khoản. Mở lại danh sách lớp để kiểm tra.");return;}
+    await renderLop(cur.id);
+    const result=$("#svOut");if(!result)return;
+    result.innerHTML='<p><b>Kết quả: '+success.length+'/'+rows.length+' tài khoản đã cấp.</b> Mật khẩu ban đầu chỉ hiện trong bảng này.</p><div class="tbl-wrap"><table class="adm-table ftbl"><thead><tr><th>Mã SV</th><th>Họ tên</th><th>Tên đăng nhập</th><th>Mật khẩu ban đầu</th><th>Kết quả</th></tr></thead><tbody>'+res.map(r=>'<tr>'+r.map(c=>'<td>'+esc(c)+'</td>').join("")+'</tr>').join("")+'</tbody></table></div>'+(success.length?'<button type="button" class="btn" id="svCopy">Sao chép tài khoản đã cấp</button>':'');
+    result.closest("details").open=true;result.scrollIntoView({block:"center"});
+    if($("#svCopy"))$("#svCopy").onclick=async()=>{try{await navigator.clipboard.writeText(success.map(r=>r.slice(0,4).join("\t")).join("\n"));P.toast("Đã sao chép.");}catch(e){P.toast("Không sao chép được; hãy chọn và sao chép bảng.","err");}};
   };
 }
+
 function bindLop(lops) {
   document.querySelectorAll("[data-lopsave]").forEach(b => b.onclick = async () => {
     const tr = b.closest("tr"), f = k => (tr.querySelector(`[data-f="${k}"]`) || {}).value || "", err = $("#lopErr"); err.textContent = "";
